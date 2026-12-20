@@ -1,0 +1,23 @@
+/* assets/css/style.css */
+
+body {
+    background-color: #f8f9fa;
+    /* Puedes agregar más estilos aquí */
+}
+
+.login-card {
+    max-width: 400px;
+    width: 100%;
+    padding: 2rem;
+    border-radius: 1rem;
+    box-shadow: 0 0.5rem 1rem rgba(0,0,0,0.1);
+    background: white;
+}
+
+/* Si quieres centrar el login solo en index.php, 
+   usamos una clase específica para el body */
+body.login-page {
+    height: 100vh;
+    display: flex;
+    align-items: center;
+}
