@@ -1,6 +1,7 @@
 <?php
 // includes/navbar.php
 $pagina_actual = basename($_SERVER['PHP_SELF']);
+$es_admin = (isset($_SESSION['user_rol']) && $_SESSION['user_rol'] === 'admin');
 ?>
 
 <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
@@ -22,12 +23,6 @@ $pagina_actual = basename($_SERVER['PHP_SELF']);
         </li>
         
         <li class="nav-item">
-          <a class="nav-link d-flex align-items-center gap-1 <?= ($pagina_actual == 'perfil.php') ? 'active fw-bold' : '' ?>" href="perfil.php" title="Mi Perfil">
-            <i class="bi bi-person-circle"></i> <span class="d-none d-lg-inline">Perfil</span>
-          </a>
-        </li>
-        
-        <li class="nav-item">
           <a class="nav-link d-flex align-items-center gap-1 <?= ($pagina_actual == 'asistencia.php') ? 'active fw-bold' : '' ?>" href="asistencia.php" title="Asistencia">
             <i class="bi bi-clock-history"></i> <span class="d-none d-lg-inline">Asistencia</span>
           </a>
@@ -39,9 +34,7 @@ $pagina_actual = basename($_SERVER['PHP_SELF']);
           </a>
         </li>
 
-        <!-- OPCIONES EXCLUSIVAS PARA ADMINISTRADORES -->
-        <?php if (isset($_SESSION['user_rol']) && $_SESSION['user_rol'] === 'admin'): ?>
-        
+        <?php if ($es_admin): ?>
         <li class="nav-item">
           <a class="nav-link d-flex align-items-center gap-1 <?= ($pagina_actual == 'usuarios.php') ? 'active fw-bold' : '' ?>" href="usuarios.php" title="Usuarios">
             <i class="bi bi-people-fill"></i> <span class="d-none d-lg-inline">Usuarios</span>
@@ -59,7 +52,6 @@ $pagina_actual = basename($_SERVER['PHP_SELF']);
             <i class="bi bi-cash-coin"></i> <span class="d-none d-lg-inline">Cuentas</span>
           </a>
         </li>
-        
         <?php endif; ?>
         
       </ul>
