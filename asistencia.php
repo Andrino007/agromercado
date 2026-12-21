@@ -1,7 +1,10 @@
 <?php
 require 'config.php';
 
-// 1. Evitar la caché del navegador
+// 1. FORZAR ZONA HORARIA DE EL SALVADOR EN PHP
+date_default_timezone_set('America/El_Salvador');
+
+// 2. Evitar la caché del navegador
 header("Expires: Tue, 01 Jan 2000 00:00:00 GMT");
 header("Last-Modified: " . gmdate("D, d M Y H:i:s") . " GMT");
 header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
@@ -18,18 +21,32 @@ $tipo_mensaje = '';
 $usuario_id = $_SESSION['user_id'];
 $fecha_hoy = date('Y-m-d');
 
-// --- 1. LÓGICA DE ESTADO ---
-// Verificamos si hay registros en la BD para hoy
-$stmt_entrada = $pdo->prepare("SELECT COUNT(*) FROM asistencias WHERE usuario_id = ? AND tipo = 'entrada' AND DATE(fecha_hora) = ?");
+// --- 1. OBTENER REGISTROS DE HOY ---
+$stmt_entrada = $pdo->prepare("SELECT fecha_hora, latitud, longitud FROM asistencias WHERE usuario_id = ? AND tipo = 'entrada' AND DATE(fecha_hora) = ? ORDER BY fecha_hora ASC LIMIT 1");
 $stmt_entrada->execute([$usuario_id, $fecha_hoy]);
-$tiene_entrada_bd = $stmt_entrada->fetchColumn() > 0;
+$registro_entrada = $stmt_entrada->fetch(PDO::FETCH_ASSOC);
+$ya_marco_entrada = $registro_entrada !== false;
 
-$stmt_salida = $pdo->prepare("SELECT COUNT(*) FROM asistencias WHERE usuario_id = ? AND tipo = 'salida' AND DATE(fecha_hora) = ?");
+$stmt_salida = $pdo->prepare("SELECT fecha_hora, latitud, longitud FROM asistencias WHERE usuario_id = ? AND tipo = 'salida' AND DATE(fecha_hora) = ? ORDER BY fecha_hora DESC LIMIT 1");
 $stmt_salida->execute([$usuario_id, $fecha_hoy]);
-$tiene_salida_bd = $stmt_salida->fetchColumn() > 0;
+$registro_salida = $stmt_salida->fetch(PDO::FETCH_ASSOC);
+$ya_marco_salida = $registro_salida !== false;
 
-$ya_marco_entrada = $tiene_entrada_bd;
-$ya_marco_salida = $tiene_salida_bd;
+// Calcular el tiempo transcurrido si hay entrada y salida
+$tiempo_transcurrido = '-';
+if ($ya_marco_entrada && $ya_marco_salida) {
+    $t1 = strtotime($registro_entrada['fecha_hora']);
+    $t2 = strtotime($registro_salida['fecha_hora']);
+    $diferencia = $t2 - $t1;
+    
+    if ($diferencia > 0) {
+        $horas = floor($diferencia / 3600);
+        $minutos = floor(($diferencia % 3600) / 60);
+        $tiempo_transcurrido = ($horas > 0 ? $horas . 'h ' : '') . $minutos . 'm';
+    } else {
+        $tiempo_transcurrido = '0m';
+    }
+}
 
 // --- 2. PROCESAR EL FORMULARIO ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -37,16 +54,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     
     if ($tipo_registro === 'entrada') {
         if ($ya_marco_entrada) {
-            $mensaje = "Error: Ya registraste tu entrada hoy. No puedes volver a marcar.";
+            $mensaje = "Error: Ya registraste tu entrada hoy.";
             $tipo_mensaje = "danger";
         } else {
             $latitud = !empty($_POST['latitud']) ? $_POST['latitud'] : null;
             $longitud = !empty($_POST['longitud']) ? $_POST['longitud'] : null;
-            $stmt = $pdo->prepare("INSERT INTO asistencias (usuario_id, tipo, latitud, longitud) VALUES (?, 'entrada', ?, ?)");
-            if ($stmt->execute([$usuario_id, $latitud, $longitud])) {
+            $fecha_hora_actual = date('Y-m-d H:i:s');
+            
+            $stmt = $pdo->prepare("INSERT INTO asistencias (usuario_id, tipo, latitud, longitud, fecha_hora) VALUES (?, 'entrada', ?, ?, ?)");
+            if ($stmt->execute([$usuario_id, $latitud, $longitud, $fecha_hora_actual])) {
                 $mensaje = "¡Entrada registrada correctamente!";
                 $tipo_mensaje = "success";
-                $ya_marco_entrada = true; 
+                // Recargar para actualizar estado
+                header("Location: asistencia.php?ok=entrada");
+                exit;
             }
         }
     } 
@@ -60,18 +81,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $latitud = !empty($_POST['latitud']) ? $_POST['latitud'] : null;
             $longitud = !empty($_POST['longitud']) ? $_POST['longitud'] : null;
-            $stmt = $pdo->prepare("INSERT INTO asistencias (usuario_id, tipo, latitud, longitud) VALUES (?, 'salida', ?, ?)");
-            if ($stmt->execute([$usuario_id, $latitud, $longitud])) {
+            $fecha_hora_actual = date('Y-m-d H:i:s');
+            
+            $stmt = $pdo->prepare("INSERT INTO asistencias (usuario_id, tipo, latitud, longitud, fecha_hora) VALUES (?, 'salida', ?, ?, ?)");
+            if ($stmt->execute([$usuario_id, $latitud, $longitud, $fecha_hora_actual])) {
                 $mensaje = "¡Salida registrada correctamente! Jornada finalizada.";
                 $tipo_mensaje = "success";
-                $ya_marco_entrada = true; 
-                $ya_marco_salida = true;  
+                // Recargar para actualizar estado y ver el resumen
+                header("Location: asistencia.php?ok=salida");
+                exit;
             }
         }
     }
 }
 
-// --- 3. HISTORIAL ---
+// Mensajes de confirmación tras la redirección
+if (isset($_GET['ok'])) {
+    if ($_GET['ok'] === 'entrada') {
+        $mensaje = "¡Entrada registrada correctamente!";
+        $tipo_mensaje = "success";
+    } elseif ($_GET['ok'] === 'salida') {
+        $mensaje = "¡Salida registrada correctamente! Jornada finalizada.";
+        $tipo_mensaje = "success";
+    }
+}
+
+// --- 3. HISTORIAL (6 REGISTROS) ---
 $stmt_historial = $pdo->prepare("SELECT tipo, fecha_hora, latitud, longitud FROM asistencias WHERE usuario_id = ? ORDER BY fecha_hora DESC LIMIT 6");
 $stmt_historial->execute([$usuario_id]);
 $historial = $stmt_historial->fetchAll();
@@ -82,13 +117,41 @@ $historial = $stmt_historial->fetchAll();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Asistencia - Mi Sitio</title>
+    <title>Asistencia - AgroSistema</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
     <link rel="stylesheet" href="assets/css/style.css">
     <style>
         #map { height: 300px; width: 100%; border-radius: 8px; border: 1px solid #dee2e6; }
+        .resumen-jornada {
+            background-color: #f8f9fa;
+            border-radius: 12px;
+            padding: 15px 20px;
+            border: 1px solid #dee2e6;
+        }
+        .resumen-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 0 15px;
+        }
+        .resumen-item .label {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #6c757d;
+            margin-bottom: 4px;
+        }
+        .resumen-item .value {
+            font-size: 1.4rem;
+            font-weight: 700;
+        }
+        .resumen-divider {
+            width: 1px;
+            background-color: #dee2e6;
+            align-self: stretch;
+        }
     </style>
 </head>
 <body class="bg-light">
@@ -117,6 +180,33 @@ $historial = $stmt_historial->fetchAll();
                     
                     <div id="map" class="mb-4"></div>
 
+                    <!-- RESUMEN DE JORNADA EN UNA SOLA LÍNEA (cuando ya hay entrada) -->
+                    <?php if ($ya_marco_entrada): ?>
+                        <div class="resumen-jornada mb-4 d-flex justify-content-center align-items-center flex-wrap gap-3">
+                            <div class="resumen-item">
+                                <span class="label">Entrada</span>
+                                <span class="value text-success">
+                                    <?= date('H:i', strtotime($registro_entrada['fecha_hora'])) ?>
+                                </span>
+                            </div>
+                            <div class="resumen-divider"></div>
+                            <div class="resumen-item">
+                                <span class="label">Salida</span>
+                                <span class="value <?= $ya_marco_salida ? 'text-danger' : 'text-muted' ?>">
+                                    <?= $ya_marco_salida ? date('H:i', strtotime($registro_salida['fecha_hora'])) : '--:--' ?>
+                                </span>
+                            </div>
+                            <div class="resumen-divider"></div>
+                            <div class="resumen-item">
+                                <span class="label">Tiempo Total</span>
+                                <span class="value text-primary">
+                                    <?= $tiempo_transcurrido ?>
+                                </span>
+                            </div>
+                        </div>
+                    <?php endif; ?>
+
+                    <!-- BOTONES DE ACCIÓN -->
                     <div class="d-flex justify-content-center gap-4">
                         
                         <!-- BOTÓN ENTRADA -->
@@ -125,13 +215,14 @@ $historial = $stmt_historial->fetchAll();
                             <input type="hidden" name="latitud" class="input-lat" value="">
                             <input type="hidden" name="longitud" class="input-lng" value="">
                             
-                            <button type="submit" class="btn btn-success btn-lg px-5 py-3 shadow" 
-                                <?= $ya_marco_entrada ? 'disabled' : 'disabled' ?> id="btnEntrada">
-                                <h5 class="mb-0">Registrar Entrada</h5>
-                            </button>
-                            
                             <?php if ($ya_marco_entrada): ?>
-                                <small class="text-danger fw-bold d-block mt-2">Entrada registrada hoy.</small>
+                                <button type="button" class="btn btn-secondary btn-lg px-5 py-3 shadow" disabled>
+                                    <h5 class="mb-0">Entrada Registrada</h5>
+                                </button>
+                            <?php else: ?>
+                                <button type="submit" class="btn btn-success btn-lg px-5 py-3 shadow" id="btnEntrada" disabled>
+                                    <h5 class="mb-0">Registrar Entrada</h5>
+                                </button>
                             <?php endif; ?>
                         </form>
 
@@ -141,13 +232,14 @@ $historial = $stmt_historial->fetchAll();
                             <input type="hidden" name="latitud" class="input-lat" value="">
                             <input type="hidden" name="longitud" class="input-lng" value="">
                             
-                            <button type="submit" class="btn btn-danger btn-lg px-5 py-3 shadow" 
-                                <?= $ya_marco_salida ? 'disabled' : 'disabled' ?> id="btnSalida">
-                                <h5 class="mb-0">Registrar Salida</h5>
-                            </button>
-                            
                             <?php if ($ya_marco_salida): ?>
-                                <small class="text-danger fw-bold d-block mt-2">Jornada finalizada hoy.</small>
+                                <button type="button" class="btn btn-secondary btn-lg px-5 py-3 shadow" disabled>
+                                    <h5 class="mb-0">Salida Registrada</h5>
+                                </button>
+                            <?php else: ?>
+                                <button type="submit" class="btn btn-danger btn-lg px-5 py-3 shadow" id="btnSalida" disabled>
+                                    <h5 class="mb-0">Registrar Salida</h5>
+                                </button>
                             <?php endif; ?>
                         </form>
                         
@@ -225,7 +317,7 @@ $historial = $stmt_historial->fetchAll();
             function(position) {
                 const lat = position.coords.latitude;
                 const lng = position.coords.longitude;
-                const precision = position.coords.accuracy; // Margen de error en metros
+                const precision = position.coords.accuracy;
 
                 map.setView([lat, lng], 16);
                 marker.setLatLng([lat, lng]);
@@ -233,20 +325,18 @@ $historial = $stmt_historial->fetchAll();
                 document.querySelectorAll('.input-lat').forEach(input => input.value = lat);
                 document.querySelectorAll('.input-lng').forEach(input => input.value = lng);
 
-                // Desbloqueo condicional de botones
-                if (!entradaRegistrada && btnEntrada) {
+                if (btnEntrada !== null && entradaRegistrada === false) {
                     btnEntrada.disabled = false;
                 }
                 
-                if (!salidaRegistrada && entradaRegistrada && btnSalida) {
+                if (btnSalida !== null && salidaRegistrada === false && entradaRegistrada === true) {
                     btnSalida.disabled = false;
                 }
 
-                // Lógica para el mensaje de estado según la precisión
                 if (entradaRegistrada && salidaRegistrada) {
                     statusText.innerHTML = '<span class="text-info"><strong>Has completado tu jornada de hoy. Vuelve mañana.</strong></span>';
                 } else if (precision > 1000) {
-                    statusText.innerHTML = `<span class="text-warning"><strong>Ubicación aproximada (±${Math.round(precision)}m). Para mayor precisión, usa un móvil con GPS o una conexión HTTPS.</strong></span>`;
+                    statusText.innerHTML = `<span class="text-warning"><strong>Ubicación aproximada (±${Math.round(precision)}m). Para mayor precisión, usa un móvil con GPS o HTTPS.</strong></span>`;
                 } else {
                     statusText.innerHTML = '<span class="text-success"><strong>Ubicación obtenida correctamente.</strong></span>';
                 }
